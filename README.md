@@ -48,6 +48,7 @@ uv run --no-editable pitch-replay stats build/demo
 uv run --no-editable pitch-replay render build/demo -o build/demo.mp4 --trails --shape --control --lines --overload --labels speed
 uv run --no-editable pitch-replay render build/demo -o build/pitch.mp4 --size 1280x720 --start 1 --end 5 --heatmap home --no-hud --no-labels
 uv run --no-editable pitch-replay report build/demo --video build/demo.mp4 --overload --labels speed --open
+uv run --no-editable pitch-replay report build/demo --video build/demo.mp4 --serve
 ```
 
 Video export uses the stock `imageio-ffmpeg` wheel and its bundled executable;

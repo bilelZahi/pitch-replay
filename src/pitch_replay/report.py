@@ -1,8 +1,11 @@
 """Self-contained HTML report: embedded video, a snapshot frame and stats tables."""
 
+import functools
 import html
 import json
 import os
+import webbrowser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -232,3 +235,36 @@ def write_report(
         encoding="utf-8",
     )
     return html_path
+
+
+def make_server(
+    html_path: Path, port: int = 8000, host: str = "127.0.0.1"
+) -> ThreadingHTTPServer:
+    """Serve the report's folder; fall back to a free port when `port` is taken."""
+    handler = functools.partial(
+        SimpleHTTPRequestHandler, directory=str(Path(html_path).parent)
+    )
+    try:
+        return ThreadingHTTPServer((host, port), handler)
+    except OSError:
+        return ThreadingHTTPServer((host, 0), handler)
+
+
+def report_url(httpd: ThreadingHTTPServer, html_path: Path) -> str:
+    host, port = httpd.server_address[:2]
+    return f"http://{host}:{port}/{Path(html_path).name}"
+
+
+def serve_report(html_path: Path, port: int = 8000) -> str:
+    """Open the report in a browser over HTTP and block until interrupted."""
+    httpd = make_server(html_path, port)
+    url = report_url(httpd, html_path)
+    print(url, flush=True)
+    webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return url

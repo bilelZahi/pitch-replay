@@ -73,6 +73,8 @@ def _parser():
             p.add_argument("--frame-time", type=float)
             p.add_argument("--size")
             p.add_argument("--open", action="store_true", dest="open_browser")
+            p.add_argument("--serve", action="store_true")
+            p.add_argument("--port", type=int, default=8000)
 
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
@@ -251,7 +253,11 @@ def main(argv: list[str] | None = None) -> int:
                     opts=opts,
                 )
                 print(path)
-                if args.open_browser:
+                if args.serve:
+                    from .report import serve_report
+
+                    serve_report(path, args.port)
+                elif args.open_browser:
                     import webbrowser
 
                     webbrowser.open(path.resolve().as_uri())

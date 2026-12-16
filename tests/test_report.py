@@ -57,3 +57,37 @@ def test_report_cli_writes_default_output(tmp_path):
     assert main(["report", str(tmp_path / "clip"), "--size", "320x180"]) == 0
     assert (tmp_path / "clip" / "report.html").is_file()
     assert png_size(tmp_path / "clip" / "report-frame.png") == (320, 180)
+
+
+def test_make_server_serves_the_report(tmp_path):
+    import threading
+    import urllib.request
+
+    from pitch_replay.report import make_server, report_url
+
+    out = write_report(synthetic_clip(0.2), tmp_path / "report.html")
+    httpd = make_server(out, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(report_url(httpd, out), timeout=5) as response:
+            assert response.status == 200
+            assert "pitch-replay" in response.read().decode("utf-8")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_report_serve_flag_starts_server(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    served = Mock()
+    monkeypatch.setattr("pitch_replay.report.serve_report", served)
+    save_clip(synthetic_clip(0.2), tmp_path / "clip")
+    assert (
+        main(["report", str(tmp_path / "clip"), "--serve", "--port", "9123"]) == 0
+    )
+    served.assert_called_once()
+    assert served.call_args.args[1] == 9123
+    assert (tmp_path / "clip" / "report.html").is_file()
