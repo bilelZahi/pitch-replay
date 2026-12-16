@@ -44,10 +44,10 @@ def _parser():
     importer.add_argument("--start", type=float, default=0.0)
     importer.add_argument("--end", type=float, default=60.0)
     importer.add_argument("-o", type=Path, required=True)
-    for command in ("view", "stats", "render"):
+    for command in ("view", "stats", "render", "report"):
         p = sub.add_parser(command)
         p.add_argument("folder", type=Path)
-        if command in ("view", "render"):
+        if command in ("view", "render", "report"):
             p.add_argument("--control", action="store_true")
             p.add_argument("--lines", action="store_true")
             p.add_argument("--overload", action="store_true")
@@ -55,6 +55,11 @@ def _parser():
             p.add_argument(
                 "--no-labels", dest="labels", action="store_const", const="off"
             )
+        if command in ("render", "report"):
+            p.add_argument("--trails", action="store_true")
+            p.add_argument("--shape", action="store_true")
+            p.add_argument("--heatmap", choices=("home", "away"))
+            p.add_argument("--no-hud", action="store_true")
         if command == "render":
             p.add_argument("-o", type=Path, required=True)
             p.add_argument("--size")
@@ -62,10 +67,12 @@ def _parser():
             p.add_argument("--video", type=Path)
             p.add_argument("--start", type=float, default=0.0)
             p.add_argument("--end", type=float)
-            p.add_argument("--trails", action="store_true")
-            p.add_argument("--shape", action="store_true")
-            p.add_argument("--heatmap", choices=("home", "away"))
-            p.add_argument("--no-hud", action="store_true")
+        if command == "report":
+            p.add_argument("-o", type=Path, default=None)
+            p.add_argument("--video", type=Path)
+            p.add_argument("--frame-time", type=float)
+            p.add_argument("--size")
+            p.add_argument("--open", action="store_true", dest="open_browser")
 
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
@@ -182,8 +189,17 @@ def main(argv: list[str] | None = None) -> int:
             _extract_command(args)
         else:
             dimensions = (
-                _size(args.size or ("3840x1080" if args.side_by_side else "1920x1080"))
-                if args.command == "render"
+                _size(
+                    args.size
+                    or (
+                        "3840x1080"
+                        if args.command == "render" and args.side_by_side
+                        else "1600x900"
+                        if args.command == "report"
+                        else "1920x1080"
+                    )
+                )
+                if args.command in ("render", "report")
                 else None
             )
             clip = load_clip(args.folder)
@@ -212,6 +228,33 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                     file=sys.stderr,
                 )
+            elif args.command == "report":
+                from .report import write_report
+
+                opts = RenderOptions(
+                    width=dimensions[0],
+                    height=dimensions[1],
+                    trails=args.trails,
+                    shape=args.shape,
+                    heatmap=args.heatmap,
+                    hud=not args.no_hud,
+                    labels=args.labels,
+                    control=args.control,
+                    lines=args.lines,
+                    overload=args.overload,
+                )
+                path = write_report(
+                    clip,
+                    args.o or args.folder / "report.html",
+                    video=args.video,
+                    frame_time=args.frame_time,
+                    opts=opts,
+                )
+                print(path)
+                if args.open_browser:
+                    import webbrowser
+
+                    webbrowser.open(path.resolve().as_uri())
             else:
                 opts = RenderOptions(
                     width=dimensions[0],
