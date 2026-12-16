@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, asdict, is_dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import tempfile
 import shutil
@@ -115,10 +116,21 @@ def mapping_segments(mappings, shots):
     return result
 
 
+def _atomic_write(path, write):
+    # mkstemp gives a unique name whose handle is closed before writing, so the
+    # writer can reopen it on Windows (NamedTemporaryFile holds the lock).
+    fd, name = tempfile.mkstemp(dir=path.parent, suffix=path.suffix)
+    os.close(fd)
+    try:
+        write(name)
+        Path(name).replace(path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
 def _atomic_parquet(df, path):
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".parquet") as f:
-        df.to_parquet(f.name, index=False)
-        Path(f.name).replace(path)
+    _atomic_write(path, lambda name: df.to_parquet(name, index=False))
 
 
 def run_extract(
@@ -231,9 +243,9 @@ def run_extract(
                     result[f].segment_id = sid
                     if not s.usable or result[f].H is None:
                         result[f] = FrameMapping(None, float("inf"), False, sid)
-            with tempfile.NamedTemporaryFile(dir=cache, suffix=".npz") as file:
+            def _savez(name):
                 np.savez(
-                    file.name,
+                    name,
                     H=np.array(
                         [
                             m.H if m.H is not None else np.full((3, 3), np.nan)
@@ -244,7 +256,8 @@ def run_extract(
                     usable=np.array([m.usable for m in result]),
                     sid=np.array([m.segment_id for m in result]),
                 )
-                Path(file.name).replace(map_path)
+
+            _atomic_write(map_path, _savez)
             return result
 
         mappings = stage("pitch mapping", mapping)
