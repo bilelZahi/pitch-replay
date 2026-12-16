@@ -12,6 +12,18 @@ from pitch_replay.tracking import Clip
 from test_tracking import meta, rows
 
 
+def fake_executable(folder, name, sh, cmd):
+    """A fake ffmpeg: POSIX shell script on Unix, batch file on Windows."""
+    if os.name == "nt":
+        executable = folder / f"{name}.cmd"
+        executable.write_bytes(cmd.replace("\r\n", "\n").replace("\n", "\r\n").encode())
+        return executable
+    executable = folder / name
+    executable.write_text(sh)
+    executable.chmod(0o755)
+    return executable
+
+
 def opts(**kwargs):
     return RenderOptions(width=320, height=180, **kwargs)
 
@@ -58,11 +70,16 @@ def test_progress_called(tmp_path):
 
 
 def test_ffmpeg_failure_has_stderr_and_no_partial_file(tmp_path, monkeypatch):
-    executable = tmp_path / "fake-ffmpeg"
-    executable.write_text(
-        '#!/bin/sh\ncase "$1" in -L) echo "GNU Lesser General Public License"; exit 0;; -encoders) echo "libopenh264"; exit 0;; esac\necho "encoder exploded" >&2\nexit 1\n'
+    executable = fake_executable(
+        tmp_path,
+        "fake-ffmpeg",
+        '#!/bin/sh\ncase "$1" in -L) echo "GNU Lesser General Public License"; exit 0;; -encoders) echo "libopenh264"; exit 0;; esac\necho "encoder exploded" >&2\nexit 1\n',
+        '@echo off\r\n'
+        'if "%~1"=="-L" (echo GNU Lesser General Public License & exit /b 0)\r\n'
+        'if "%~1"=="-encoders" (echo libopenh264 & exit /b 0)\r\n'
+        '>&2 echo encoder exploded\r\n'
+        'exit /b 1\r\n',
     )
-    executable.chmod(0o755)
     monkeypatch.setenv("IMAGEIO_FFMPEG_EXE", str(executable))
     out = tmp_path / "out.mp4"
     with pytest.raises(RuntimeError, match="encoder exploded"):
@@ -84,12 +101,22 @@ def test_stock_wheel_dependency_and_no_build_script():
 
 def test_ffmpeg_override_uses_x264_without_licence_probe(tmp_path, monkeypatch):
     # An arbitrary executable is accepted: only encoding should be attempted.
-    executable = tmp_path / "ffmpeg-override"
     log = tmp_path / "args"
-    executable.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$@" > "' + str(log) + '"\ncat > /dev/null\n'
+    executable = fake_executable(
+        tmp_path,
+        "ffmpeg-override",
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "' + str(log) + '"\ncat > /dev/null\n',
+        '@echo off\r\n'
+        f'set "LOG={log}"\r\n'
+        ':loop\r\n'
+        'if "%~1"=="" goto done\r\n'
+        '>>"%LOG%" echo(%~1\r\n'
+        'shift\r\n'
+        'goto loop\r\n'
+        ':done\r\n'
+        'more >nul\r\n'
+        'exit /b 0\r\n',
     )
-    executable.chmod(0o755)
     monkeypatch.setenv("IMAGEIO_FFMPEG_EXE", str(executable))
     before = dict(os.environ)
     render_video(synthetic_clip(0.08), tmp_path / "out.mp4", opts())
