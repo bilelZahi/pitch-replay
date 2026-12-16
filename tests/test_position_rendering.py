@@ -106,6 +106,7 @@ def test_hud_text_bounds(size, compact, monkeypatch):
         compact_hud=compact,
         control=True,
         lines=True,
+        overload=True,
         labels="speed",
         shape=True,
         selected_track=1,

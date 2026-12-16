@@ -7,7 +7,6 @@
 - Validated football events beyond rough ownership-change pass counts.
 - Space control by time-to-reach using player velocity.
 - Per-half attacking direction in the tracking format.
-- Zone overload measurements within the visible area.
 - Pressure on the ball carrier with explicit visibility limits.
 - A web viewer over the same tracking format.
 

@@ -117,6 +117,11 @@ spatial statistics must define and test their own required region. Typical
 broadcast views often hide defensive lines under this rule. Use `attack_directions(clip)` and suppress
 any direction-dependent result if it returns None.
 
+Zone overloads take an even stricter region: a zone counts only when all four
+of its corners lie inside the polygon, and `zone_counts` zeroes the counts
+outside that mask, so a partly seen zone can never report a hidden
+superiority. Unknown coverage returns None instead of a zero measurement.
+
 Expose current-frame results through `position_series(clip)` for renderer and
 summary reuse, precomputing or caching the numerical work. Treat Clip data as
 immutable. Add exact-value tests for partial views, missing views, unobserved

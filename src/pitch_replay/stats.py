@@ -8,6 +8,10 @@ import pandas as pd
 from .tracking import Clip
 
 SPRINT_THRESHOLD_MPS = 7.0
+ZONE_NX = 6
+ZONE_NY = 3
+OVERLOAD_MARGIN = 1
+MAX_ZONES = 1024
 
 
 def _usable_rows(clip: Clip) -> pd.DataFrame:
@@ -186,6 +190,11 @@ def summary(clip: Clip) -> dict:
         teams[role]["frames_measured"] = int(series[f"{role}_width"].notna().sum())
         teams[role]["line_frames"] = int(series[f"{role}_line"].notna().sum())
         teams[role]["space_frames"] = int(series[f"{role}_space"].notna().sum())
+        overloads = series[f"{role}_overload"].dropna()
+        teams[role]["mean_overload_zones"] = (
+            float(overloads.mean()) if len(overloads) else None
+        )
+        teams[role]["overload_frames"] = int(series[f"{role}_overload"].notna().sum())
     directions = attack_directions(clip)
     direction_info = {
         **(directions or {}),
@@ -491,6 +500,127 @@ def space_control(
     )
 
 
+def _zone_options(nx, ny, margin=None):
+    for name, value in (("nx", nx), ("ny", ny)):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, np.integer))
+            or value < 1
+        ):
+            raise ValueError(f"zone {name} must be a positive integer")
+    if margin is not None and (
+        isinstance(margin, bool)
+        or not isinstance(margin, (int, np.integer))
+        or margin < 1
+    ):
+        raise ValueError("overload margin must be a positive integer")
+    if nx * ny > MAX_ZONES:
+        raise ValueError(f"zone grid exceeds {MAX_ZONES} zones")
+
+
+def _zone_cache(clip: Clip, nx: int, ny: int):
+    """Zone edges plus the per-frame mask of zones fully inside the camera view."""
+    cache = getattr(clip, "_zone_cache", None)
+    if cache is None:
+        cache = clip._zone_cache = {}
+    key = (nx, ny)
+    if key not in cache:
+        length, width = clip.meta.pitch_length, clip.meta.pitch_width
+        xedges = np.linspace(-length / 2, length / 2, nx + 1)
+        yedges = np.linspace(-width / 2, width / 2, ny + 1)
+        x0, y0 = np.meshgrid(xedges[:-1], yedges[:-1])
+        x1, y1 = np.meshgrid(xedges[1:], yedges[1:])
+        corners = np.stack([x0, y0, x1, y0, x1, y1, x0, y1], axis=-1).reshape(
+            ny, nx, 4, 2
+        )
+        n_frames = clip.meta.n_frames
+        known = np.zeros(n_frames, dtype=bool)
+        masks = np.zeros((n_frames, ny, nx), dtype=bool)
+        if n_frames:
+            if clip.view is None and clip.meta.source_video is None:
+                known[:] = True
+                masks[:] = True
+            else:
+                flat = corners.reshape(-1, 2)
+                for frame in range(n_frames):
+                    polygon = clip.visible_polygon(frame)
+                    if polygon is None:
+                        continue
+                    known[frame] = True
+                    masks[frame] = _inside(polygon, flat).reshape(ny, nx, 4).all(axis=2)
+        cache[key] = xedges, yedges, known, masks
+    return cache[key]
+
+
+def zone_counts(
+    clip: Clip, frame: int, nx: int = ZONE_NX, ny: int = ZONE_NY
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Observed home/away players per zone and its measurable mask.
+
+    None means the camera coverage of this frame is unknown. A zone is
+    measurable only when the whole zone lies inside the visible polygon, so a
+    partially seen zone can never report a hidden superiority; counts outside
+    the mask are zeroed rather than guessed.
+    """
+    _zone_options(nx, ny)
+    if not clip.usable(frame):
+        return None
+    xedges, yedges, known, masks = _zone_cache(clip, nx, ny)
+    if not known[frame]:
+        return None
+    counts = np.zeros((ny, nx, 2), dtype=np.int64)
+    length, width = clip.meta.pitch_length, clip.meta.pitch_width
+    points = _position_points(clip)
+    for team, role in enumerate(("home", "away")):
+        xy = points.get((frame, role))
+        if xy is None:
+            continue
+        xy = xy[(np.abs(xy[:, 0]) <= length / 2) & (np.abs(xy[:, 1]) <= width / 2)]
+        if not len(xy):
+            continue
+        zx = np.clip(np.searchsorted(xedges[1:-1], xy[:, 0], side="right"), 0, nx - 1)
+        zy = np.clip(np.searchsorted(yedges[1:-1], xy[:, 1], side="right"), 0, ny - 1)
+        np.add.at(counts, (zy, zx, team), 1)
+    measurable = masks[frame]
+    counts[~measurable] = 0
+    return counts, measurable
+
+
+def zone_overload(
+    clip: Clip,
+    frame: int,
+    nx: int = ZONE_NX,
+    ny: int = ZONE_NY,
+    margin: int = OVERLOAD_MARGIN,
+) -> dict | None:
+    """Zones where a team outnumbers the other by at least ``margin`` players.
+
+    Returns None when coverage is unknown or no zone is fully visible, and a
+    grid of -2 (not measurable), -1 (measurable, no superiority), 0 (home) and
+    1 (away) otherwise. Counting only: acceleration, facing and reaction time
+    are ignored, and positions off the pitch belong to no zone.
+    """
+    _zone_options(nx, ny, margin)
+    data = zone_counts(clip, frame, nx, ny)
+    if data is None:
+        return None
+    counts, measurable = data
+    if not measurable.any():
+        return None
+    difference = counts[..., 0] - counts[..., 1]
+    home = measurable & (difference >= margin)
+    away = measurable & (difference <= -margin)
+    grid = np.full((ny, nx), -1, dtype=np.int8)
+    grid[home] = 0
+    grid[away] = 1
+    grid[~measurable] = -2
+    return {
+        "home_zones": int(np.count_nonzero(home)),
+        "away_zones": int(np.count_nonzero(away)),
+        "grid": grid,
+    }
+
+
 def position_series(clip: Clip) -> pd.DataFrame:
     """Current-frame measurements. Cached for an immutable clip and direction."""
     key = clip.meta.home_attacks
@@ -502,7 +632,8 @@ def position_series(clip: Clip) -> pd.DataFrame:
         for r in ("home", "away")
         for name in ("width", "length", "area", "line", "n", "line_x")
     ]
-    columns += ["home_space", "away_space"]
+    columns += ["home_space", "away_space", "home_overload", "away_overload"]
+    index = {name: i for i, name in enumerate(columns)}
     values = np.full((clip.meta.n_frames, len(columns)), np.nan)
     data = _position_points(clip)
     for frame in range(clip.meta.n_frames):
@@ -529,7 +660,12 @@ def position_series(clip: Clip) -> pd.DataFrame:
             [data.get((frame, r), np.empty((0, 2))) for r in ("home", "away")],
         )
         if control is not None:
-            values[frame, -2:] = control[1]["home"], control[1]["away"]
+            values[frame, index["home_space"]] = control[1]["home"]
+            values[frame, index["away_space"]] = control[1]["away"]
+        overload = zone_overload(clip, frame)
+        if overload is not None:
+            values[frame, index["home_overload"]] = overload["home_zones"]
+            values[frame, index["away_overload"]] = overload["away_zones"]
     clip._position_series = pd.DataFrame(values, columns=columns)
     clip._position_series_key = key
     return clip._position_series

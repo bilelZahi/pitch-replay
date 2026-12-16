@@ -26,6 +26,7 @@ class RenderOptions:
     compact_hud: bool = False
     control: bool = False
     lines: bool = False
+    overload: bool = False
 
     @property
     def label_mode(self):
@@ -267,6 +268,8 @@ class Renderer:
                 pitch_rect,
                 skia.SamplingOptions(skia.FilterMode.kLinear),
             )
+        if opts.overload:
+            self._draw_overload(canvas, frame, opts)
         if opts.control:
             self._draw_control(canvas, frame, opts, pitch_rect)
         if opts.lines:
@@ -417,6 +420,35 @@ class Renderer:
             paint = _paint(_colour("#ADC4BF", 0.7), 1)
             paint.setPathEffect(skia.DashPathEffect.Make([5.0, 4.0], 0))
             canvas.drawPath(path, paint)
+
+    def _draw_overload(self, canvas, frame, opts):
+        overload = stats.zone_overload(self.clip, frame)
+        if overload is None:
+            return
+        grid = overload["grid"]
+        ny, nx = grid.shape
+        unit = min(opts.width / 1920, opts.height / 1080)
+        xedges = np.linspace(
+            -self.clip.meta.pitch_length / 2, self.clip.meta.pitch_length / 2, nx + 1
+        )
+        yedges = np.linspace(
+            -self.clip.meta.pitch_width / 2, self.clip.meta.pitch_width / 2, ny + 1
+        )
+        for row in range(ny):
+            for column in range(nx):
+                leader = int(grid[row, column])
+                if leader < 0:
+                    continue
+                role = ("home", "away")[leader]
+                rect = skia.Rect.MakeLTRB(
+                    *self.pitch_to_px(xedges[column], yedges[row], opts),
+                    *self.pitch_to_px(xedges[column + 1], yedges[row + 1], opts),
+                )
+                canvas.drawRect(rect, _paint(_colour(self.colours[role], 0.22)))
+                canvas.drawRect(
+                    rect,
+                    _paint(_colour(self.colours[role], 0.55), max(1, unit * 1.5)),
+                )
 
     def _draw_lines(self, canvas, frame, opts):
         current = self._current(frame)
@@ -571,6 +603,19 @@ class Renderer:
                 self.colours[role],
                 mono=True,
             )
+        if opts.overload:
+            self._hud_text(
+                canvas, "OVERLOAD (visible now)", x, y + 760 * u, 18 * u, "#9DB4BF"
+            )
+            home_zones = current.get("home_overload", float("nan"))
+            away_zones = current.get("away_overload", float("nan"))
+            text = (
+                f"{home_zones:.0f} zones / {away_zones:.0f} zones"
+                if np.isfinite(home_zones) and np.isfinite(away_zones)
+                else "—"
+            )
+            self._hud_text(canvas, text, x, y + 792 * u, 23 * u, mono=True)
+        shift = 62 * u if opts.overload else 0
         if opts.selected_track is not None:
             track = self._summary["tracks"].get(str(opts.selected_track))
             if track is not None:
@@ -596,18 +641,25 @@ class Renderer:
                     canvas,
                     f"TRACK {opts.selected_track} / {track['role']} (on screen)",
                     x,
-                    y + 754 * u,
+                    y + 754 * u + shift,
                     18 * u,
                 )
-                self._hud_text(canvas, speed_text, x, y + 792 * u, 26 * u, mono=True)
                 self._hud_text(
-                    canvas, f"{distance:.1f} m", x, y + 823 * u, 23 * u, mono=True
+                    canvas, speed_text, x, y + 792 * u + shift, 26 * u, mono=True
+                )
+                self._hud_text(
+                    canvas,
+                    f"{distance:.1f} m",
+                    x,
+                    y + 823 * u + shift,
+                    23 * u,
+                    mono=True,
                 )
                 self._hud_text(
                     canvas,
                     f"{track['sprints']} sprints (clip)",
                     x,
-                    y + 853 * u,
+                    y + 853 * u + shift,
                     18 * u,
                     mono=True,
                 )
@@ -624,7 +676,7 @@ class Renderer:
         )
         self._hud_text(
             canvas,
-            "C control  D lines  L id/speed/off",
+            "C control  D lines  O overload  L id/speed/off",
             x,
             opts.height - 28 * u,
             14 * u,
@@ -723,6 +775,18 @@ class Renderer:
                     _paint(_colour(self.control_colours["away"])),
                 )
             self._control_legend(canvas, x, y + 53 * u, u)
+        if opts.overload:
+            current = self._current(frame)
+            home_zones = current.get("home_overload", float("nan"))
+            away_zones = current.get("away_overload", float("nan"))
+            text = (
+                f"OVERLOAD (visible now) {home_zones:.0f} / {away_zones:.0f}"
+                if np.isfinite(home_zones) and np.isfinite(away_zones)
+                else "OVERLOAD (visible now) —"
+            )
+            self._hud_text(
+                canvas, text, opts.width * 0.76, y + 53 * u, 16 * u, "#9DB4BF"
+            )
         canvas.restore()
         if self._summary["attack_directions"]["source"] == "inferred":
             self._hud_text(

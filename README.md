@@ -43,9 +43,9 @@ provenance are rejected rather than treated as measured.
 uv run --no-editable pitch-replay demo --offline --no-view -o build/demo
 uv run --no-editable pitch-replay import metrica --match-id 1 --start 0 --end 60 -o build/open
 uv run --no-editable pitch-replay import skillcorner --match-id 1925299 --start 0 --end 60 -o build/open
-uv run --no-editable pitch-replay view build/demo --control --lines --labels speed
+uv run --no-editable pitch-replay view build/demo --control --lines --overload --labels speed
 uv run --no-editable pitch-replay stats build/demo
-uv run --no-editable pitch-replay render build/demo -o build/demo.mp4 --trails --shape --control --lines --labels speed
+uv run --no-editable pitch-replay render build/demo -o build/demo.mp4 --trails --shape --control --lines --overload --labels speed
 uv run --no-editable pitch-replay render build/demo -o build/pitch.mp4 --size 1280x720 --start 1 --end 5 --heatmap home --no-hud --no-labels
 ```
 
@@ -77,6 +77,7 @@ or supply their own appropriately licensed build. See the
 | L | Cycle labels: track ID / smoothed speed / off |
 | C | Toggle nearest-player space control |
 | D | Toggle defensive lines |
+| O | Toggle zone overloads |
 | T | Toggle trails |
 | H | Cycle heatmap off / home / away |
 | S | Toggle team shape |
@@ -108,7 +109,7 @@ A zero-frame clip draws a normal empty pitch.
 
 ## Position statistics
 
-`view` and `render` accept `--control`, `--lines` and `--labels id|speed|off`;
+`view` and `render` accept `--control`, `--lines`, `--overload` and `--labels id|speed|off`;
 `--no-labels` is an alias for `--labels off`. The full HUD shows `SPACE (visible now)`
 and `SHAPE (now)` for the current frame. The compact side-by-side HUD adds
 space shares when control is on. `stats` prints whole-clip team means,
@@ -171,6 +172,18 @@ or distance. Empty frames and clips without a ball remain valid; possession
 is unknown when no observed player is near an observed ball. The nearest
 player heuristic and rough ownership-change pass counts are not reliable
 event annotations. A team needs three noncollinear observed players for a hull.
+
+Zone overload measurements divide the pitch into a six-by-three grid and count
+the observed home and away players in each zone. A zone is measured only when
+the whole zone lies inside the camera footprint: a partly seen zone is excluded
+instead of guessed, and a frame whose coverage is unknown reports nothing at all
+rather than a zero. A zone is an overload when one team outnumbers the other
+there by at least one player, so it counts players, not pressure:
+acceleration, facing and reaction time are ignored, and positions off the pitch
+belong to no zone. `--overload` tints the overloaded zones with the leading
+team's colour and both HUDs report `OVERLOAD (visible now)` for the displayed
+frame. `stats` adds `mean_overload_zones` and `overload_frames` per team, null
+when nothing was measurable.
 
 The optional extractor now supports assisted pitch calibration, shot cuts,
 RF-DETR detection, ByteTrack, team colours, ball paths and source annotation.

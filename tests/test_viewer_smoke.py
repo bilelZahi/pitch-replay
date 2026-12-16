@@ -30,6 +30,7 @@ def test_keyboard_mouse_and_resize(monkeypatch):
             pygame.K_l,
             pygame.K_c,
             pygame.K_d,
+            pygame.K_o,
             pygame.K_t,
             pygame.K_h,
             pygame.K_s,
@@ -47,6 +48,7 @@ def test_keyboard_mouse_and_resize(monkeypatch):
         opts.labels == "speed"
         and opts.control
         and opts.lines
+        and opts.overload
         and opts.trails
         and opts.shape
         and not opts.hud

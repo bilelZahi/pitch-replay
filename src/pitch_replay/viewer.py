@@ -66,6 +66,8 @@ def run_viewer(
                         opts.control = not opts.control
                     elif key == pygame.K_d:
                         opts.lines = not opts.lines
+                    elif key == pygame.K_o:
+                        opts.overload = not opts.overload
                     elif key == pygame.K_t:
                         opts.trails = not opts.trails
                     elif key == pygame.K_h:

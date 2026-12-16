@@ -50,6 +50,7 @@ def _parser():
         if command in ("view", "render"):
             p.add_argument("--control", action="store_true")
             p.add_argument("--lines", action="store_true")
+            p.add_argument("--overload", action="store_true")
             p.add_argument("--labels", choices=("id", "speed", "off"), default="id")
             p.add_argument(
                 "--no-labels", dest="labels", action="store_const", const="off"
@@ -190,7 +191,10 @@ def main(argv: list[str] | None = None) -> int:
                 run_viewer(
                     clip,
                     RenderOptions(
-                        control=args.control, lines=args.lines, labels=args.labels
+                        control=args.control,
+                        lines=args.lines,
+                        overload=args.overload,
+                        labels=args.labels,
                     ),
                 )
             elif args.command == "stats":
@@ -219,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
                     labels=args.labels,
                     control=args.control,
                     lines=args.lines,
+                    overload=args.overload,
                 )
                 render_video(
                     clip,
